@@ -1,8 +1,10 @@
 import json
+from datetime import date
 
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .attendance import daily_report, monthly_report
 from .auth import TerminalSignatureAuthentication
 from .services import process_batch
 
@@ -25,3 +27,46 @@ class TerminalEventsView(APIView):
 
         results = process_batch(request.user, events)  # request.user = terminal
         return Response({"results": results})
+
+
+def _department(request):
+    raw = request.query_params.get("department")
+    return int(raw) if raw not in (None, "") else None
+
+
+class DailyAttendanceView(APIView):
+    permission_classes = []  # JWT keyingi qadamda qo'shiladi
+
+    def get(self, request):
+        try:
+            day = date.fromisoformat(request.query_params.get("date", ""))
+        except ValueError:
+            return Response({"error": "invalid_date"}, status=400)
+        try:
+            department = _department(request)
+        except ValueError:
+            return Response({"error": "invalid_department"}, status=400)
+        return Response(
+            {"date": day.isoformat(), "results": daily_report(day, department)}
+        )
+
+
+class MonthlyAttendanceView(APIView):
+    permission_classes = []  # JWT keyingi qadamda qo'shiladi
+
+    def get(self, request):
+        try:
+            year, month = map(int, request.query_params.get("month", "").split("-"))
+            date(year, month, 1)
+        except ValueError:
+            return Response({"error": "invalid_month"}, status=400)
+        try:
+            department = _department(request)
+        except ValueError:
+            return Response({"error": "invalid_department"}, status=400)
+        return Response(
+            {
+                "month": f"{year:04d}-{month:02d}",
+                "results": monthly_report(year, month, department),
+            }
+        )
