@@ -2,11 +2,12 @@ from datetime import date, timedelta
 from statistics import mean
 from time import perf_counter
 
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from rest_framework.test import APIRequestFactory
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from access.models import Employee, PassEvent
 from access.rules import TASHKENT
@@ -73,6 +74,9 @@ class Command(BaseCommand):
 
         for i in range(runs):
             request = factory.get(url, params)
+            # Autentifikatsiyani chetlab o'tamiz: o'lchov view tezligi uchun.
+            # Saqlanmagan foydalanuvchi, shuning uchun qo'shimcha DB so'rovi yo'q.
+            force_authenticate(request, user=get_user_model()(is_staff=True))
             with CaptureQueriesContext(connection) as ctx:
                 started = perf_counter()
                 response = view(request)

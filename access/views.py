@@ -14,6 +14,7 @@ MAX_BATCH = 100
 
 
 class TerminalEventsView(APIView):
+    # Terminal JWT ishlatmaydi: HMAC imzosi bilan kiradi.
     authentication_classes = [TerminalSignatureAuthentication]
     permission_classes = []
 
@@ -37,8 +38,6 @@ def _department(request):
 
 
 class DailyAttendanceView(APIView):
-    permission_classes = []  # JWT keyingi qadamda qo'shiladi
-
     def get(self, request):
         try:
             day = date.fromisoformat(request.query_params.get("date", ""))
@@ -54,8 +53,6 @@ class DailyAttendanceView(APIView):
 
 
 class MonthlyAttendanceView(APIView):
-    permission_classes = []  # JWT keyingi qadamda qo'shiladi
-
     def get(self, request):
         try:
             year, month = map(int, request.query_params.get("month", "").split("-"))
@@ -75,11 +72,6 @@ class MonthlyAttendanceView(APIView):
 
 
 class CancelEventView(APIView):
-    # Vaqtincha ochiq: JWT keyingi qadamda qo'shiladi va faqat admin bekor qila oladi.
-    # Shu sababli cancelled_by hozircha to'ldirilmaydi.
-    authentication_classes = []
-    permission_classes = []
-
     def post(self, request, event_id):
         data = request.data
         reason = data.get("reason") if hasattr(data, "get") else None
@@ -90,7 +82,11 @@ class CancelEventView(APIView):
         # Parallel ikkita so'rovdan faqat bittasi rowcount=1 oladi.
         updated = PassEvent.objects.filter(
             pk=event_id, cancelled_at__isnull=True
-        ).update(cancelled_at=timezone.now(), cancel_reason=reason.strip())
+        ).update(
+            cancelled_at=timezone.now(),
+            cancelled_by=request.user,
+            cancel_reason=reason.strip(),
+        )
 
         if updated:
             return Response({"id": event_id, "cancelled": True, "already": False})

@@ -1,7 +1,10 @@
+import datetime as dt
 import uuid
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from freezegun import freeze_time
+from rest_framework_simplejwt.tokens import AccessToken
 
 from .models import Department, Employee, PassEvent, Terminal
 from .tz_helpers import T
@@ -9,9 +12,29 @@ from .tz_helpers import T
 DAILY = "/api/attendance/daily"
 MONTHLY = "/api/attendance/monthly"
 
+LONG_AGO = dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
+
+
+def bearer(user):
+    """Authorization sarlavhasi uchun qiymat: 'Bearer <access token>'.
+
+    Testlar freeze_time bilan soatni siljitadi, shuning uchun token har qanday
+    sanada yaroqli bo'lishi kerak: yaratilish vaqti 2000-yil, muddati 200 yil.
+    """
+    token = AccessToken.for_user(user)
+    token.set_iat(at_time=LONG_AGO)
+    token.set_exp(from_time=LONG_AGO, lifetime=dt.timedelta(days=365 * 200))
+    return f"Bearer {token}"
+
 
 class ReportBase(TestCase):
     def setUp(self):
+        self.admin = get_user_model().objects.create_user(
+            "admin", password="parol-12345", is_staff=True
+        )
+        # Barcha so'rovlar admin tokeni bilan ketadi
+        self.client.defaults["HTTP_AUTHORIZATION"] = bearer(self.admin)
+
         self.dep = Department.objects.create(name="IT")
         self.dep2 = Department.objects.create(name="HR")
         self.term = Terminal.objects.create(
@@ -111,16 +134,17 @@ class DailyReportTests(ReportBase):
         )
 
     def test_query_count_does_not_grow_with_employees(self):
+        # 3 ta so'rov: 1 ta JWT foydalanuvchini o'qiydi + 2 ta hisobot uchun
         self.add_all(self.emp, [("12-04 09:00", "in"), ("12-04 18:00", "out")])
         with freeze_time("2026-12-20 00:00:00"):
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(3):
                 self.daily("2026-12-04")
 
             for i in range(30):
                 e = self.make_employee(f"2{i:03d}", self.dep)
                 self.add_all(e, [("12-04 09:00", "in"), ("12-04 18:00", "out")])
 
-            with self.assertNumQueries(2):  # 31 xodim bo'lsa ham xuddi shu son
+            with self.assertNumQueries(3):  # 31 xodim bo'lsa ham xuddi shu son
                 rows = self.daily("2026-12-04")
         self.assertEqual(len(rows), 31)
 
@@ -165,11 +189,11 @@ class MonthlyReportTests(ReportBase):
     def test_query_count_does_not_grow_with_employees(self):
         self.add_all(self.emp, [("12-04 09:00", "in"), ("12-04 18:00", "out")])
         with freeze_time("2026-12-20 00:00:00"):
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(3):
                 self.monthly("2026-12")
             for i in range(30):
                 e = self.make_employee(f"2{i:03d}", self.dep)
                 self.add_all(e, [("12-04 09:00", "in"), ("12-04 18:00", "out")])
-            with self.assertNumQueries(2):
+            with self.assertNumQueries(3):
                 rows = self.monthly("2026-12")
         self.assertEqual(len(rows), 31)

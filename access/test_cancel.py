@@ -1,7 +1,6 @@
 import datetime as dt
 import uuid
 
-from django.test import TestCase
 from freezegun import freeze_time
 
 from .models import AccessGrant, PassEvent
@@ -33,6 +32,7 @@ class CancelEventTests(ReportBase):
             event.cancelled_at, dt.datetime(2026, 12, 4, 10, 0, tzinfo=dt.timezone.utc)
         )
         self.assertEqual(event.cancel_reason, "Xato o'tish")
+        self.assertEqual(event.cancelled_by, self.admin)
 
     def test_second_cancel_is_already_and_keeps_first_reason(self):
         event = self.add(self.emp, "12-04 09:00", "in")
@@ -85,19 +85,11 @@ class CancelEventTests(ReportBase):
         self.assertEqual(after["status"], "present")
 
 
-class CancelRepeatPassTests(TestCase):
+class CancelRepeatPassTests(ReportBase):
     """Bekor qilingan o'tish endi repeat_pass qoidasini keltirib chiqarmaydi."""
 
     def setUp(self):
-        from .models import Department, Employee, Terminal
-
-        dep = Department.objects.create(name="IT")
-        self.term = Terminal.objects.create(
-            serial="T1", name="Main", direction="both", secret="s"
-        )
-        self.emp = Employee.objects.create(
-            employee_no="1001", full_name="Emp 1001", department=dep
-        )
+        super().setUp()
         # Vaqt va kun bo'yicha cheklovsiz ruxsat
         AccessGrant.objects.create(employee=self.emp, terminal=self.term)
         self.now = T("12-04 09:10")
