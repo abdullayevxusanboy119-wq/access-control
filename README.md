@@ -59,6 +59,75 @@ Qarorlar:
   bosganda ham faqat bittasi yozadi. Allaqachon bekor qilingan bo'lsa, javobda
   `"already": true`. Sabab (`reason`) bo'sh bo'lsa 400, hodisa topilmasa 404.
 
+## Celery va Redis (asinxron qabul qilish)
+
+Terminal hodisalari so'rov ichida emas, fonda (Celery worker) qayta ishlanadi.
+Shunda terminal uzoq kutmaydi, katta paket ham so'rovni qotirmaydi.
+
+**Oqim:**
+
+1. `POST /api/terminal/events` (HMAC imzo bilan). Paket bazaga `Batch` sifatida
+   saqlanadi (holati `queued`), navbatga faqat `batch_id` yuboriladi.
+   Javob: 202 `{"batch_id": "...", "status": "queued"}`.
+2. Worker paketni oladi, holatini `processing` qiladi, hodisalarni qayta ishlaydi
+   va natijalarni `Batch.results` ga yozib, holatini `done` qiladi.
+3. Terminal natijani `GET /api/terminal/batches/{batch_id}` bilan oladi.
+
+**Batch holatlari:** `queued` (navbatda), `processing` (ishlanmoqda), `done` (tayyor,
+`results` bor), `failed` (ishlov xatoga uchradi).
+
+**Javob kodlari:**
+
+| Kod | Qachon |
+|---|---|
+| 202 | Paket qabul qilindi va navbatga qo'yildi |
+| 401 `invalid_credentials` | Imzo, terminal yoki vaqt noto'g'ri |
+| 429 + `Retry-After` | Terminal daqiqalik limitdan oshdi |
+| 503 `queue_unavailable` | Navbatga (Redis) yozib bo'lmadi |
+| 404 `batch_not_found` | Paket yo'q yoki boshqa terminalniki |
+
+- **Faqat o'z paketi.** Terminal boshqa terminalning paketini ko'ra olmaydi. Begona
+  va mavjud bo'lmagan paket uchun bir xil 404 qaytadi (paket borligini oshkor qilmaymiz).
+- **Navbat ishlamasa** (Redis yo'q), yaratilgan `Batch` o'chiriladi va 503 qaytadi.
+  Terminal keyinroq qayta yuboradi, bazada osilib qolgan paket qolmaydi.
+- **Failed paket.** `error` maydonida faqat `processing_failed` ko'rinadi, ichki xato
+  matni tashqariga chiqmaydi.
+
+**Ishonchlilik:**
+
+- `acks_late` va `reject_on_worker_lost`: worker vazifani tugatgandan keyin tasdiqlaydi.
+  Worker o'rtada o'lsa, vazifa yo'qolmaydi, navbatga qaytadi.
+- `worker_prefetch_multiplier = 1`: worker bitta vazifani oladi, uzoq vazifa
+  boshqalarini ushlab turmaydi.
+- **Idempotent.** Holati `done` bo'lgan paket qayta ishlanmaydi. Vazifa ikki marta
+  kelsa ham natija o'zgarmaydi.
+- **Avtomatik retry yo'q.** Xatoda holat `failed` bo'ladi va xato yuqoriga ko'tariladi.
+  Terminal paketni qayta yuboradi, takroriy hodisalardan `(terminal, event_id)`
+  unikal cheklovi himoya qiladi.
+- Hodisalar vaqti paket yaratilgan paytga (`created_at`) nisbatan tekshiriladi,
+  navbatda kutgan vaqt hisobga kirmaydi.
+
+**Rate limit.** Har terminal uchun daqiqasiga 600 so'rov (`RATE_LIMIT_PER_MINUTE`).
+Hisob Redis'da: `INCR` + `EXPIRE` (120 soniya), kalit `rl:{terminal_id}:{daqiqa}`.
+
+- Autentifikatsiyadan keyin ishlaydi: noto'g'ri imzoli so'rovlar hisoblanmaydi.
+- POST va GET birga hisoblanadi.
+- **Cheklov:** oyna qat'iy (har daqiqa yangidan boshlanadi), shuning uchun daqiqa
+  chegarasida qisqa vaqt ichida limitdan 2 baravargacha so'rov o'tib ketishi mumkin.
+  Sodda va tez bo'lgani uchun shu tanlandi.
+- **Fail-open:** Redis ishlamasa, rate limit o'tkazib yuboriladi (xizmat to'xtamaydi).
+  Lekin shu paytda navbat ham ishlamaydi, shuning uchun POST baribir 503 beradi.
+
+**Sozlash.** Celery ham, rate limit ham bitta `REDIS_URL` dan foydalanadi (`.env`).
+Windows'da worker: `celery -A config worker -P solo`.
+Testlarda vazifalar darhol, bir xil jarayonda bajariladi (eager rejim) va Redis
+o'rniga `fakeredis` ishlatiladi.
+
+**Tekshirilmaganlar (halol qayd):** haqiqiy Redis navbati va haqiqiy Celery worker
+lokal mashinada ishga tushirilmagan (Windows'da Redis yo'q, Docker WSL xatosi sababli
+ishlamaydi). Asinxron mantiq eager rejim va `fakeredis` bilan testlangan. Haqiqiy navbat
+orqali ishlash tekshirilmagan.
+
 ## Tezlik o'lchovlari
 
 Ma'lumot: `python manage.py seed` (500 xodim, 10 terminal, 22 468 hodisa, 30 kun).
@@ -67,9 +136,10 @@ HTTP server va tarmoq vaqti kirmaydi).
 
 | Hisobot | Qatorlar | DB so'rovlari | Birinchi chaqiruv | Keyingilar (o'rtacha / eng yomon) | Maqsad |
 |---|---|---|---|---|---|
-| Kunlik (2026-12-03) | 500 | 2 | 31 ms | 14 ms / 18 ms | < 300 ms |
-| Oylik (2026-11) | 500 | 2 | 84 ms | 85 ms / 99 ms | < 2 s |
+| Kunlik (2026-12-04) | 500 | 2 | 44 ms | 20 ms / 24 ms | < 300 ms |
+| Oylik (2026-11) | 500 | 2 | 174 ms | 154 ms / 185 ms | < 2 s |
 
-Mashina: Windows, lokal PostgreSQL 18, Python 3.13. Natijalar mashinaga bog'liq.
+Mashina: Windows, lokal PostgreSQL 18, Python 3.13. Natijalar mashinaga bog'liq va
+har ishga tushirishda biroz o'zgaradi.
 DB so'rovlari soni xodimlar soniga bog'liq emas: bitta so'rov xodimlar uchun,
 bittasi hodisalar uchun (`values_list`), qolgani Python'da hisoblanadi.
