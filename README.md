@@ -11,7 +11,7 @@ Texnologiyalar: Django 5.1, Django REST Framework, PostgreSQL, Celery, Redis, Do
 2. Ishga tushirish (Docker)
 3. Boshlash: admin, token, terminal, hodisa yuborish
 4. Autentifikatsiya
-5. Admin API
+5. Admin API va API hujjati (Swagger)
 6. Qoidalar va hodisalarni qayta ishlash
 7. Davomat hisobotlari
 8. Celery va Redis (asinxron qabul qilish)
@@ -83,15 +83,21 @@ Konteyner ichida `POSTGRES_HOST` va `REDIS_URL` compose faylida `db` va `redis` 
 almashtiriladi, `.env` dagi `localhost` ta'sir qilmaydi. `.env` image ichiga kirmaydi
 (`.dockerignore`), `env_file` orqali beriladi.
 
-**Cheklovlar:** Docker fayllari yozilgan, lekin ishga tushirib ko'rilmagan (bu mashinada
-WSL yuklash 403 xatosi beradi). Faqat `docker compose config --quiet` sintaksisni tasdiqlagan.
-`STATIC_ROOT` sozlanmagan, shuning uchun Docker'da `/admin` sahifasi stilsiz ko'rinadi
-(API'ga ta'sir qilmaydi, ongli cheklov).
+**Cheklovlar:**
+
+- **Docker fayllari yozilgan, lekin ishga tushirib ko'rilmagan.** Faqat
+  `docker compose config --quiet` sintaksisni tasdiqlagan. Dasturchi mashinasida WSL
+  yuklash avval 403 xatosi bergan edi, keyin WSL qo'lda o'rnatildi (`wsl --status`:
+  standart versiya 2), lekin Docker Desktop dvigateli ishga tushmadi (`docker info`
+  dvigatelga ulana olmadi). Sababi aniqlanmadi. Image build, konteynerlar va
+  healthcheck hech qachon ishga tushirilmagan.
+- `STATIC_ROOT` sozlanmagan, shuning uchun Docker'da `/admin` sahifasi stilsiz ko'rinadi
+  (API'ga ta'sir qilmaydi, ongli cheklov).
 
 ## 3. Boshlash: admin, token, terminal, hodisa yuborish
 
-Server `http://localhost:8000` da deb faraz qilinadi. Quyidagi buyruqlar PowerShell uchun yozilgan
-va README yozilgandan keyin alohida yakuniy tekshiruvda qayta sinaladi (11-bo'limga qarang).
+Server `http://localhost:8000` da deb faraz qilinadi. Quyidagi buyruqlar PowerShell uchun yozilgan.
+Ular hali toza muhitda to'liq sinalmagan (11-bo'limga qarang).
 
 **Token olish** (admin `createsuperuser` bilan yaratilgan):
 
@@ -138,7 +144,7 @@ Invoke-RestMethod -Method Post -Uri "$base/api/terminal/events" -Headers $header
 Javob: `{"batch_id": "...", "status": "queued"}` (202). `direction` faqat `both`
 terminal uchun majburiy (`in` yoki `out`).
 
-**Natijani olish.** GET so'rovda tana bo'sh, imzo bo'sh matn ustidan hisoblanadi:
+**Natijani olish.** GET so'rovda tana bo'sh, imzo bo'sh tana ustidan hisoblanadi:
 
 ```powershell
 $batchId = "BATCH_ID"
@@ -193,7 +199,7 @@ Imzo: `hex(HMAC-SHA256(secret, X-Timestamp + "." + xom so'rov tanasi))`.
   `permission_classes = []` bilan ochiq qoldirilgan.
 - Hodisani bekor qilganda `cancelled_by` ga so'rovni yuborgan admin yoziladi.
 
-## 5. Admin API
+## 5. Admin API va API hujjati (Swagger)
 
 Barcha endpointlar JWT bilan, faqat admin uchun. URL oxirida `/` yo'q.
 
@@ -206,6 +212,21 @@ Barcha endpointlar JWT bilan, faqat admin uchun. URL oxirida `/` yo'q.
 | Hodisalar (faqat o'qish) | `GET /api/events` |
 | Hodisani bekor qilish | `POST /api/events/{id}/cancel` |
 | Terminal kalitini almashtirish | `POST /api/terminals/{id}/rotate-secret` |
+
+**API hujjati (OpenAPI/Swagger).** `drf-spectacular` bilan avtomatik yasaladi:
+
+- Swagger UI: `http://localhost:8000/api/docs`
+- OpenAPI sxema: `http://localhost:8000/api/schema`
+
+Swagger UI o'z skriptlarini internetdan (CDN) yuklaydi, internet bo'lmasa sahifa bo'sh qoladi.
+Sxema 0 ta xato bilan yasaladi (`python manage.py spectacular`).
+
+**Hujjatdagi cheklovlar:**
+
+- Terminal endpointlari uchun HMAC autentifikatsiyasi sxemada ko'rinmaydi: o'zimiz yozgan
+  autentifikatsiya sinfini kutubxona tanimaydi (2 ta ogohlantirish). Imzo qoidasi 4-bo'limda yozilgan.
+- Hisobot va paket natijalari qatorlari sxemada umumiy `object` sifatida ko'rinadi,
+  ularning maydonlari 6 va 7-bo'limlarda yozilgan.
 
 Qarorlar:
 
@@ -225,7 +246,8 @@ Qarorlar:
 - **Bekor qilish.** `{id}` bu `PassEvent.id`. Tana: `{"reason": "..."}`. Bekor qilish bitta
   atomik `UPDATE ... WHERE cancelled_at IS NULL` bilan bajariladi, ikki admin bir vaqtda
   bosganda ham faqat bittasi yozadi. Allaqachon bekor qilingan bo'lsa, javobda
-  `"already": true`. Sabab bo'sh bo'lsa 400 `reason_required`, hodisa topilmasa 404.
+  `"already": true`. Sabab bo'sh bo'lsa 400 `reason_required`, hodisa topilmasa 404
+  `event_not_found`.
 
 ## 6. Qoidalar va hodisalarni qayta ishlash
 
@@ -245,14 +267,26 @@ sababi bo'ladi:
 
 Yangi qoida qo'shish: bitta funksiya yozish va ro'yxatga bitta qator qo'shish.
 
+**Har hodisa natijasi** (`Batch.results` ichida, kirish tartibida):
+
+| `status` | Ma'nosi | Qo'shimcha maydonlar |
+|---|---|---|
+| `saved` | Hodisa saqlandi | `result`: `allowed` yoki `denied`; rad etilsa `deny_reason` |
+| `duplicate` | Bu `(terminal, event_id)` avval saqlangan, xato emas | Birinchi saqlangan natija qaytadi |
+| `rejected` | Hodisa yaroqsiz, saqlanmadi | `error`: xato kodi |
+
+`rejected` xato kodlari: `invalid_event`, `invalid_event_id`, `employee_no_required`,
+`invalid_occurred_at`, `occurred_at_no_timezone`, `direction_required`, `invalid_direction`,
+`occurred_at_in_future`, `occurred_at_too_old`.
+
 Qarorlar:
 
 - **Kirish huquqi:** hafta kunlari ISO bo'yicha (1 = dushanba ... 7 = yakshanba), vaqt oynasi
   `time_from`-`time_to`. `time_from` `time_to` dan katta bo'lsa, oyna tungi (yarim tundan o'tadi).
 - **Paket ichida tartib:** hodisalar `occurred_at` bo'yicha tartiblanib qayta ishlanadi
   (terminal hodisalarni tartibsiz yuborishi mumkin), natijalar esa kirish tartibida qaytariladi.
-- **Bitta xato qolganini to'xtatmaydi:** yaroqsiz hodisa o'z natijasida xato bilan qaytadi,
-  paketning qolgan hodisalari qayta ishlanadi.
+- **Bitta xato qolganini to'xtatmaydi:** yaroqsiz hodisa o'z natijasida `rejected` bilan
+  qaytadi, paketning qolgan hodisalari qayta ishlanadi.
 - **Dublikat:** `(terminal, event_id)` unikal. Dublikat vaqt tekshiruvidan oldin tekshiriladi,
   shuning uchun terminal eski paketni qayta yuborsa ham xato bo'lmaydi.
 - **Vaqt chegaralari:** kelajakdagi hodisa eng ko'pi 5 daqiqa, o'tmishdagi eng ko'pi 30 kun.
@@ -264,16 +298,38 @@ Qarorlar:
 
 - `GET /api/attendance/daily?date=YYYY-MM-DD`
 - `GET /api/attendance/monthly?month=YYYY-MM`
-- Ikkalasida ixtiyoriy `&department=<id>`. Yaroqsiz qiymat 400 qaytaradi.
+- Ikkalasida ixtiyoriy `&department=<id>`. Yaroqsiz qiymat 400 qaytaradi
+  (`invalid_date`, `invalid_month`, `invalid_department`).
+
+**Kunlik hisobot** javobi: `{"date": "...", "results": [...]}`. Har qator (bitta faol xodim):
+`employee_id`, `employee_no`, `full_name`, `department_id`, `first_in`, `last_out`
+(Toshkent vaqtida ISO), `worked_minutes`, `status`, `is_late`.
+
+| `status` | Ma'nosi |
+|---|---|
+| `absent` | Shu kuni kirish yo'q |
+| `present` | Kirish va chiqish juftlangan |
+| `inside` | Ichkarida (chiqish hali yo'q, kirishdan 16 soat o'tmagan) |
+| `missing_out` | Chiqish belgilanmagan (16 soatdan oshgan) |
+
+`is_late`: birinchi kirish bo'limning `work_start` vaqtidan keyin bo'lsa `true`.
+
+**Oylik hisobot** javobi: `{"month": "YYYY-MM", "results": [...]}`. Har qator:
+`employee_id`, `employee_no`, `full_name`, `department_id`, `worked_minutes`,
+`days_present` (kirish bo'lgan kunlar), `days_late`, `days_missing_out`.
 
 Qarorlar:
 
-- Sessiyalar `attendance.py` dagi toza funksiya (`build_sessions`) bilan tuziladi: kirish va
-  chiqish juftlanadi. Funksiya bazaga tegmaydi, shuning uchun alohida test qilish oson.
-- **16 soat qoidasi:** sessiya 16 soatdan **qat'iy uzun** bo'lsa (`> 16h`) eski deb hisoblanadi,
-  tasodifan chiqish belgilanmay qolgan kirishlar keyingi kunga yopishib ketmasin.
+- **Hisobotga nima kiradi:** faqat faol xodimlar va faqat ruxsat berilgan (`allowed`),
+  bekor qilinmagan hodisalar. Rad etilgan va bekor qilingan hodisalar hisobga olinmaydi.
+- Sessiyalar `attendance.py` dagi toza funksiya (`build_sessions`) bilan tuziladi. Funksiya
+  bazaga tegmaydi, shuning uchun alohida test qilish oson. Juftlash: ochiq kirishdan keyin
+  kelgan chiqish uni yopadi; ochiq kirish bor paytda yana kirish bo'lsa, u e'tiborsiz
+  qoldiriladi; ochiq kirishsiz chiqish e'tiborsiz qoldiriladi.
+- **16 soat qoidasi:** sessiya 16 soatdan **qat'iy uzun** bo'lsa (`> 16h`) eski deb hisoblanadi
+  va `missing` bo'ladi, tasodifan chiqish belgilanmay qolgan kirishlar keyingi kunga
+  yopishib ketmasin.
 - **Kun** kirish kuniga qarab belgilanadi (Toshkent vaqti), tungi smena kirgan kunga yoziladi.
-- Bekor qilingan hodisalar hisobga olinmaydi.
 - Hisobot bazaga 2 ta so'rov yuboradi (xodimlar va hodisalar), qolgani Python'da hisoblanadi.
 
 ## 8. Celery va Redis (asinxron qabul qilish)
@@ -288,7 +344,8 @@ Shunda terminal uzoq kutmaydi, katta paket ham so'rovni qotirmaydi.
    Javob: 202 `{"batch_id": "...", "status": "queued"}`.
 2. Worker paketni oladi, holatini `processing` qiladi, hodisalarni qayta ishlaydi
    va natijalarni `Batch.results` ga yozib, holatini `done` qiladi.
-3. Terminal natijani `GET /api/terminal/batches/{batch_id}` bilan oladi.
+3. Terminal natijani `GET /api/terminal/batches/{batch_id}` bilan oladi. Javob:
+   `batch_id`, `status`, `created_at`, `finished_at`, `results` (va `failed` bo'lsa `error`).
 
 **Batch holatlari:** `queued` (navbatda), `processing` (ishlanmoqda), `done` (tayyor,
 `results` bor), `failed` (ishlov xatoga uchradi).
@@ -298,7 +355,7 @@ Shunda terminal uzoq kutmaydi, katta paket ham so'rovni qotirmaydi.
 | Kod | Qachon |
 |---|---|
 | 202 | Paket qabul qilindi va navbatga qo'yildi |
-| 400 | Tana yaroqsiz JSON yoki hodisalar soni 1-100 oralig'ida emas |
+| 400 | Tana yaroqsiz JSON (`invalid_json`) yoki hodisalar soni 1-100 oralig'ida emas (`events_must_be_1_to_100`) |
 | 401 `invalid_credentials` | Imzo, terminal yoki vaqt noto'g'ri |
 | 429 + `Retry-After` | Terminal daqiqalik limitdan oshdi |
 | 503 `queue_unavailable` | Navbatga (Redis) yozib bo'lmadi |
@@ -372,6 +429,9 @@ qotiriladi. Parallel holatlar `TransactionTestCase` + `threading.Barrier` bilan 
 **Avtomatik testlar bilan tekshirilgan:** qoidalar, imzo, davomat mantig'i, bekor qilish,
 Admin API, JWT ruxsatlari, asinxron oqim (eager rejim va `fakeredis`).
 
+**OpenAPI sxema:** `python manage.py spectacular` 0 ta xato bilan yasaladi, Swagger UI
+brauzerda ochilgan (`/api/docs`).
+
 **Haqiqiy Redis 8.10.3 va haqiqiy Celery worker (`-P solo`) bilan lokal qo'lda tekshirilgan**
 (`check_real_queue.py` skripti):
 
@@ -388,9 +448,9 @@ Admin API, JWT ruxsatlari, asinxron oqim (eager rejim va `fakeredis`).
 
 **Tekshirilmagan:**
 
-- **Docker:** image build, konteynerlar va healthcheck ishga tushirilmagan (WSL 403).
-- **README'dagi buyruqlar** (6-bo'limgacha bo'lgan PowerShell va curl misollari) yozilgan,
-  lekin alohida toza muhitda sinalmagan.
+- **Docker:** image build, konteynerlar va healthcheck ishga tushirilmagan (2-bo'limga qarang).
+- **README'dagi buyruqlar** (3-bo'limdagi PowerShell va curl misollari) yozilgan,
+  lekin alohida toza muhitda to'liq sinalmagan.
 - **Redis persistence:** Redis qayta ishga tushsa, navbatdagi vazifalar yo'qolishi mumkin.
 - **Osilib qolgan `queued` paketlar:** Redis navbatdagi vazifani yo'qotsa, paket bazada
   `queued` holatida qoladi. Uni qayta navbatga yuboruvchi jarayon yo'q. Terminal natijani
