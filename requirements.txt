@@ -10,3 +10,4 @@ packaging>=24.0
 freezegun>=1.5
 python-dotenv>=1.0
 gunicorn>=23.0
+tzdata>=2024.1
