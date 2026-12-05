@@ -3,6 +3,7 @@ Django settings for config project.
 """
 
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,6 +18,9 @@ SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 DEBUG = os.environ.get("DJANGO_DEBUG") == "1"
 
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")
+
+# "python manage.py test" bilan ishga tushganda True (Celery testlarda eager rejimida).
+TESTING = "test" in sys.argv
 
 
 # Application definition
@@ -137,3 +141,24 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
 }
+
+
+# Celery va Redis
+
+# Bitta manzil ikki ish uchun: Celery navbati (broker) va rate limit hisoblagichi.
+REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+
+CELERY_BROKER_URL = REDIS_URL
+# Vazifa tugagandan KEYIN tasdiqlanadi (acks_late): worker o'lsa, vazifa yo'qolmaydi.
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+# Worker bitta vazifani oladi: uzoq vazifa orqasida boshqalari qotib qolmasin.
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# Testlarda navbat yo'q: vazifa shu zahoti, xuddi shu jarayonda bajariladi.
+CELERY_TASK_ALWAYS_EAGER = TESTING
+CELERY_TASK_EAGER_PROPAGATES = TESTING
+
+# Terminal uchun so'rovlar chegarasi (bir daqiqada).
+RATE_LIMIT_PER_MINUTE = 600
