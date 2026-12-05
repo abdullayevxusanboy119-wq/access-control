@@ -8,7 +8,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from access.models import AccessGrant, Department, Employee, PassEvent, Terminal
+from access.models import AccessGrant, Batch, Department, Employee, PassEvent, Terminal
 from access.rules import TASHKENT
 
 # Seed ma'lumotlarini boshqalaridan ajratish uchun prefikslar.
@@ -90,8 +90,10 @@ class Command(BaseCommand):
         ))
 
     def _reset(self):
-        # Tartib muhim: PassEvent PROTECT bilan bog'langan, shuning uchun birinchi hodisalar.
+        # Tartib muhim: PassEvent va Batch terminalga PROTECT bilan bog'langan,
+        # shuning uchun terminaldan oldin ular o'chiriladi.
         PassEvent.objects.filter(terminal__serial__startswith=TERMINAL_PREFIX).delete()
+        Batch.objects.filter(terminal__serial__startswith=TERMINAL_PREFIX).delete()
         Employee.objects.filter(employee_no__startswith=EMPLOYEE_PREFIX).delete()
         Terminal.objects.filter(serial__startswith=TERMINAL_PREFIX).delete()
 
