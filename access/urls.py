@@ -14,6 +14,7 @@ urlpatterns = [
     path("auth/token", TokenObtainPairView.as_view(), name="token-obtain"),
     path("auth/token/refresh", TokenRefreshView.as_view(), name="token-refresh"),
     path("terminal/events", views.TerminalEventsView.as_view(), name="terminal-events"),
+    path("terminal/batches/<uuid:batch_id>", views.TerminalBatchView.as_view(), name="terminal-batch"),
     path("attendance/daily", views.DailyAttendanceView.as_view(), name="attendance-daily"),
     path("attendance/monthly", views.MonthlyAttendanceView.as_view(), name="attendance-monthly"),
     path("events", admin_api.EventListView.as_view(), name="event-list"),

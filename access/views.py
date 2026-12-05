@@ -2,13 +2,15 @@ import json
 from datetime import date
 
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .attendance import daily_report, monthly_report
 from .auth import TerminalSignatureAuthentication
-from .models import PassEvent
-from .services import process_batch
+from .models import Batch, PassEvent
+from .ratelimit import TerminalRateThrottle
+from .tasks import process_batch_task
 
 MAX_BATCH = 100
 
@@ -17,6 +19,7 @@ class TerminalEventsView(APIView):
     # Terminal JWT ishlatmaydi: HMAC imzosi bilan kiradi.
     authentication_classes = [TerminalSignatureAuthentication]
     permission_classes = []
+    throttle_classes = [TerminalRateThrottle]
 
     def post(self, request):
         try:
@@ -28,8 +31,39 @@ class TerminalEventsView(APIView):
         if not isinstance(events, list) or not 1 <= len(events) <= MAX_BATCH:
             return Response({"error": "events_must_be_1_to_100"}, status=400)
 
-        results = process_batch(request.user, events)  # request.user = terminal
-        return Response({"results": results})
+        # Avval bazaga saqlaymiz, keyin navbatga faqat id yuboramiz.
+        batch = Batch.objects.create(terminal=request.user, payload=events)
+        try:
+            process_batch_task.delay(str(batch.id))
+        except OperationalError:
+            # Navbat (Redis) ishlamayapti: yetim paket qolmasin, terminal qayta yuboradi.
+            batch.delete()
+            return Response({"error": "queue_unavailable"}, status=503)
+
+        return Response({"batch_id": str(batch.id), "status": "queued"}, status=202)
+
+
+class TerminalBatchView(APIView):
+    authentication_classes = [TerminalSignatureAuthentication]
+    permission_classes = []
+    throttle_classes = [TerminalRateThrottle]
+
+    def get(self, request, batch_id):
+        # Faqat o'z paketini ko'radi. Begona paket uchun ham 404 (borligini oshkor qilmaymiz).
+        batch = Batch.objects.filter(pk=batch_id, terminal=request.user).first()
+        if batch is None:
+            return Response({"error": "batch_not_found"}, status=404)
+
+        data = {
+            "batch_id": str(batch.id),
+            "status": batch.status,
+            "created_at": batch.created_at,
+            "finished_at": batch.finished_at,
+            "results": batch.results,
+        }
+        if batch.status == Batch.Status.FAILED:
+            data["error"] = "processing_failed"  # ichki xato matnini tashqariga bermaymiz
+        return Response(data)
 
 
 def _department(request):
