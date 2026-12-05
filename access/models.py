@@ -1,4 +1,5 @@
 import datetime
+import uuid
 
 from django.conf import settings
 from django.db import models
@@ -114,3 +115,27 @@ class PassEvent(models.Model):
             ),
             models.Index(fields=["occurred_at"], name="ix_event_time"),
         ]
+
+
+class Batch(models.Model):
+    """Terminal yuborgan paket. Navbatga faqat id ketadi, hodisalar shu yerda turadi."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        PROCESSING = "processing", "Processing"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
+
+    # UUID: tartib raqami emas, shuning uchun uni taxmin qilib bo'lmaydi.
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    terminal = models.ForeignKey(
+        Terminal, on_delete=models.PROTECT, related_name="batches"
+    )
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.QUEUED
+    )
+    payload = models.JSONField()  # terminal yuborgan xom hodisalar ro'yxati
+    results = models.JSONField(null=True, blank=True)  # tayyor bo'lgach to'ladi
+    error = models.CharField(max_length=200, blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
