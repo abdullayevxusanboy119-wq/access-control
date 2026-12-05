@@ -135,6 +135,17 @@ REST_FRAMEWORK = {
 }
 
 
+# drf-spectacular (OpenAPI sxema va Swagger UI)
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Kirish nazorati xizmati API',
+    'DESCRIPTION': 'Terminal hodisalari, kirish qoidalari va davomat hisobotlari.',
+    'VERSION': '1.0.0',
+    # Sxema faylining o'zi /api/schema da alohida beriladi, Swagger ichida takrorlanmaydi.
+    'SERVE_INCLUDE_SCHEMA': False,
+}
+
+
 # JWT (djangorestframework-simplejwt)
 
 SIMPLE_JWT = {
