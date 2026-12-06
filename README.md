@@ -142,7 +142,7 @@ $t = Invoke-RestMethod -Method Post -Uri "$base/api/terminals" -Headers $auth `
   -ContentType "application/json" -Body $body
 ```
 
-**Bo'lim, xodim va kirish huquqi.** Quyidagi huquq hafta ning barcha kunlariga va butun kunga
+**Bo'lim, xodim va kirish huquqi.** Quyidagi huquq haftaning barcha kunlariga va butun kunga
 beriladi (sinash uchun qulay). Hafta kunlari ISO bo'yicha: 1 = dushanba ... 7 = yakshanba:
 
 ```powershell
