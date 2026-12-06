@@ -41,7 +41,10 @@ python manage.py migrate
 python manage.py createsuperuser
 ```
 
-Uchta alohida terminal kerak:
+Uchta doimiy jarayon kerak. Ularning har biri o'z terminal oynasida (yoki PyCharm'da o'z
+tabida) ishlaydi, chunki ishga tushgach prompt qaytmaydi. Worker va veb-serverni bitta
+terminalda ketma-ket ishga tushirib bo'lmaydi: birinchisi to'xtaydi. Buyruqlar (token olish,
+so'rov yuborish) uchun to'rtinchi terminal ishlatiladi.
 
 ```powershell
 # 1) Redis serveri (Temp papkadan: dump.rdb loyiha papkasiga tushmasin)
@@ -53,6 +56,14 @@ celery -A config worker -P solo -l info
 
 # 3) Veb-server (loyiha papkasida, venv yoqilgan)
 python manage.py runserver
+```
+
+Agar `redis-server` buyrug'i tanilmasa (winget o'rnatgan dastur PATH'da bo'lmasligi mumkin;
+dasturchi mashinasida aynan shunday bo'lgan), to'liq yo'l bilan ishga tushiring:
+
+```powershell
+Set-Location $env:TEMP
+& "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\taizod1024.redis-windows-fork_Microsoft.Winget.Source_8wekyb3d8bbwe\redis-server.exe"
 ```
 
 Windows'da Redis: Memurai administrator huquqisiz o'rnatilmadi (MSI xato 1603), shuning uchun
@@ -96,36 +107,62 @@ almashtiriladi, `.env` dagi `localhost` ta'sir qilmaydi. `.env` image ichiga kir
 
 ## 3. Boshlash: admin, token, terminal, hodisa yuborish
 
-Server `http://localhost:8000` da deb faraz qilinadi. Quyidagi buyruqlar PowerShell uchun yozilgan.
-Ular hali toza muhitda to'liq sinalmagan (11-bo'limga qarang).
+Server `http://127.0.0.1:8000` da deb faraz qilinadi, Redis va Celery worker ham ishlab
+turishi kerak (1-bo'lim). Quyidagi buyruqlar PowerShell uchun yozilgan va bitta terminal
+oynasida ketma-ket bajarilishi kerak (`$base`, `$auth`, `$t` kabi o'zgaruvchilar shu oynada
+saqlanadi). PowerShell buyruqlari bir dasturchi mashinasida qo'lda sinalgan, toza clone'da
+sinalmagan (11-bo'limga qarang).
 
-**Token olish** (admin `createsuperuser` bilan yaratilgan):
+**Token olish** (admin `createsuperuser` bilan yaratilgan). `PAROL` o'rniga o'zingiz
+yaratgan parolni yozing (Django parol kamida 8 belgi bo'lishini va juda oddiy bo'lmasligini
+talab qiladi):
 
 ```powershell
-$base = "http://localhost:8000"
+$base = "http://127.0.0.1:8000"
 $login = @{ username = "admin"; password = "PAROL" } | ConvertTo-Json
 $token = (Invoke-RestMethod -Method Post -Uri "$base/api/auth/token" `
   -ContentType "application/json" -Body $login).access
 $auth = @{ Authorization = "Bearer $token" }
 ```
 
-**Terminal yaratish.** Javobdagi `secret` faqat bir marta ko'rsatiladi, uni saqlab qo'ying:
+Access token 30 daqiqa amal qiladi, keyin bu blokni qayta bajaring. Agar terminalda
+`createsuperuser` yoki `changepassword` parol kiritishni qabul qilmasa, parolni shu yo'l bilan
+o'rnatish mumkin (`YANGI_PAROL` ni almashtiring):
+
+```powershell
+python manage.py shell -c "from django.contrib.auth import get_user_model; u=get_user_model().objects.get(username='admin'); u.set_password('YANGI_PAROL'); u.save()"
+```
+
+**Terminal yaratish.** Javobdagi `secret` faqat bir marta ko'rsatiladi, shuning uchun javob
+`$t` o'zgaruvchisiga olinadi (secret: `$t.secret`):
 
 ```powershell
 $body = @{ serial = "T-100"; name = "Asosiy kirish"; direction = "in" } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "$base/api/terminals" -Headers $auth `
+$t = Invoke-RestMethod -Method Post -Uri "$base/api/terminals" -Headers $auth `
   -ContentType "application/json" -Body $body
 ```
 
-Xodim, bo'lim va kirish huquqi ham shu yo'sinda yaratiladi
-(`/api/departments`, `/api/employees`, `/api/access-grants`).
+**Bo'lim, xodim va kirish huquqi.** Quyidagi huquq hafta ning barcha kunlariga va butun kunga
+beriladi (sinash uchun qulay). Hafta kunlari ISO bo'yicha: 1 = dushanba ... 7 = yakshanba:
+
+```powershell
+$dep = Invoke-RestMethod -Method Post -Uri "$base/api/departments" -Headers $auth `
+  -ContentType "application/json" `
+  -Body (@{ name = "Sinov bo'limi"; work_start = "09:00:00" } | ConvertTo-Json)
+$emp = Invoke-RestMethod -Method Post -Uri "$base/api/employees" -Headers $auth `
+  -ContentType "application/json" `
+  -Body (@{ employee_no = "E001"; full_name = "Sinov Xodim"; department = $dep.id; is_active = $true } | ConvertTo-Json)
+$grant = Invoke-RestMethod -Method Post -Uri "$base/api/access-grants" -Headers $auth `
+  -ContentType "application/json" `
+  -Body (@{ employee = $emp.id; terminal = $t.id; weekdays = @(1,2,3,4,5,6,7); time_from = "00:00:00"; time_to = "23:59:59" } | ConvertTo-Json)
+```
 
 **Imzo hisoblash va hodisa yuborish (PowerShell).** Imzo shu aniq jo'natiladigan matn
 ustidan hisoblanadi, shuning uchun tana bir marta yasaladi va o'zgartirilmasdan yuboriladi:
 
 ```powershell
 $serial = "T-100"
-$secret = "TERMINAL_SECRET"
+$secret = $t.secret
 $ts = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $eventId = [guid]::NewGuid().ToString()
 $occurred = (Get-Date).AddSeconds(-5).ToString("yyyy-MM-ddTHH:mm:sszzz")
@@ -137,42 +174,51 @@ $hash = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$ts.$body"))
 $sig = ([BitConverter]::ToString($hash) -replace "-", "").ToLower()
 
 $headers = @{ "X-Terminal-Serial" = $serial; "X-Timestamp" = "$ts"; "X-Signature" = $sig }
-Invoke-RestMethod -Method Post -Uri "$base/api/terminal/events" -Headers $headers `
+$resp = Invoke-RestMethod -Method Post -Uri "$base/api/terminal/events" -Headers $headers `
   -ContentType "application/json" -Body $body
+$resp
 ```
 
 Javob: `{"batch_id": "...", "status": "queued"}` (202). `direction` faqat `both`
-terminal uchun majburiy (`in` yoki `out`).
+terminal uchun majburiy (`in` yoki `out`). Boshqa terminal uchun `$serial` va `$secret` ni
+almashtiring.
 
-**Natijani olish.** GET so'rovda tana bo'sh, imzo bo'sh tana ustidan hisoblanadi:
+**Natijani olish.** GET so'rovda tana bo'sh, imzo bo'sh tana ustidan hisoblanadi. Worker
+paketni ishlashi uchun biroz kutiladi:
 
 ```powershell
-$batchId = "BATCH_ID"
+Start-Sleep -Seconds 2
+$batchId = $resp.batch_id
 $ts = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $hash = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$ts."))
 $sig = ([BitConverter]::ToString($hash) -replace "-", "").ToLower()
 $headers = @{ "X-Terminal-Serial" = $serial; "X-Timestamp" = "$ts"; "X-Signature" = $sig }
-Invoke-RestMethod -Uri "$base/api/terminal/batches/$batchId" -Headers $headers
+$r = Invoke-RestMethod -Uri "$base/api/terminal/batches/$batchId" -Headers $headers
+$r | ConvertTo-Json -Depth 6
 ```
 
-**curl (Linux/macOS yoki Git Bash).** Windows PowerShell'da `curl` boshqa buyruq, u yerda
-`curl.exe` yozing yoki yuqoridagi PowerShell variantini ishlating:
+Kutilgan natija: `status` = `done`, `results` ichida `"status": "saved"` va `"result": "allowed"`.
+
+**curl (Linux/macOS yoki Git Bash).** Bu variant sinalmagan. Windows PowerShell'da `curl`
+boshqa buyruq, u yerda `curl.exe` yozing yoki yuqoridagi PowerShell variantini ishlating:
 
 ```bash
 BODY='{"events":[{"event_id":"11111111-1111-4111-8111-111111111111","employee_no":"E001","occurred_at":"2026-12-04T09:00:00+05:00"}]}'
 TS=$(date +%s)
 SIG=$(printf '%s' "$TS.$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')
-curl -X POST http://localhost:8000/api/terminal/events \
+curl -X POST http://127.0.0.1:8000/api/terminal/events \
   -H "Content-Type: application/json" \
   -H "X-Terminal-Serial: T-100" -H "X-Timestamp: $TS" -H "X-Signature: $SIG" \
   --data-binary "$BODY"
 ```
 
-**Hisobotlar** (admin tokeni bilan):
+**Hisobotlar** (admin tokeni bilan, bugungi sana va oy):
 
 ```powershell
-Invoke-RestMethod -Uri "$base/api/attendance/daily?date=2026-12-04" -Headers $auth
-Invoke-RestMethod -Uri "$base/api/attendance/monthly?month=2026-11&department=1" -Headers $auth
+$today = (Get-Date).ToString("yyyy-MM-dd")
+$month = (Get-Date).ToString("yyyy-MM")
+Invoke-RestMethod -Uri "$base/api/attendance/daily?date=$today&department=$($dep.id)" -Headers $auth
+Invoke-RestMethod -Uri "$base/api/attendance/monthly?month=$month&department=$($dep.id)" -Headers $auth
 ```
 
 ## 4. Autentifikatsiya
@@ -446,11 +492,19 @@ brauzerda ochilgan (`/api/docs`).
 - Skriptda `denied / outside_schedule` natijasi to'g'ri: `SEED0001` kunduzgi xodim
   (dushanba-juma, 06:00-22:00), shanba/yakshanba yoki 22:00 dan keyin rad etiladi.
 
+**3-bo'limdagi PowerShell buyruqlari dasturchi mashinasida qo'lda sinalgan** (2026-12-06,
+haqiqiy Redis, Celery worker va `runserver` bilan): token olish, terminal yaratish, bo'lim,
+xodim va kirish huquqi yaratish, imzo bilan hodisa yuborish (202, `queued`), natijani olish
+(`done`, `saved`, `allowed`), kunlik va oylik hisobot (xodim `inside`, `is_late: true`).
+Sinov paytida server `http://127.0.0.1:8000` da ishlagan.
+
 **Tekshirilmagan:**
 
 - **Docker:** image build, konteynerlar va healthcheck ishga tushirilmagan (2-bo'limga qarang).
-- **README'dagi buyruqlar** (3-bo'limdagi PowerShell va curl misollari) yozilgan,
-  lekin alohida toza muhitda to'liq sinalmagan.
+- **3-bo'limdagi `curl` varianti** yozilgan, lekin ishga tushirilmagan. PowerShell buyruqlari
+  esa bitta mashinada sinalgan, alohida toza clone'da emas. Hisobot uchun `Get-Date` dan sana
+  olish qatorlari ham aynan shu ko'rinishda ishga tushirilmagan (sinovda sana qo'lda yozilgan).
+- **`http://localhost:8000` manzili** alohida sinalmagan, sinov `127.0.0.1` bilan o'tgan.
 - **Redis persistence:** Redis qayta ishga tushsa, navbatdagi vazifalar yo'qolishi mumkin.
 - **Osilib qolgan `queued` paketlar:** Redis navbatdagi vazifani yo'qotsa, paket bazada
   `queued` holatida qoladi. Uni qayta navbatga yuboruvchi jarayon yo'q. Terminal natijani
