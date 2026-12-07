@@ -183,6 +183,12 @@ Javob: `{"batch_id": "...", "status": "queued"}` (202). `direction` faqat `both`
 terminal uchun majburiy (`in` yoki `out`). Boshqa terminal uchun `$serial` va `$secret` ni
 almashtiring.
 
+**Vaqt haqida ogohlantirish.** `X-Timestamp` uchun UTC bo'yicha Unix soniyalari kerak
+(yuqoridagi `[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()`). Windows PowerShell 5.1 da
+`Get-Date -UFormat %s` ishlatmang: u mahalliy vaqt beradi, Toshkentda UTC dan 5 soat
+(18000 soniya) siljigan chiqadi va server 401 `invalid_credentials` qaytaradi (vaqt oynasi
+5 daqiqa). Bu holat qo'lda sinalgan.
+
 **Natijani olish.** GET so'rovda tana bo'sh, imzo bo'sh tana ustidan hisoblanadi. Worker
 paketni ishlashi uchun biroz kutiladi:
 
@@ -199,8 +205,12 @@ $r | ConvertTo-Json -Depth 6
 
 Kutilgan natija: `status` = `done`, `results` ichida `"status": "saved"` va `"result": "allowed"`.
 
-**curl (Linux/macOS yoki Git Bash).** Bu variant sinalmagan. Windows PowerShell'da `curl`
-boshqa buyruq, u yerda `curl.exe` yozing yoki yuqoridagi PowerShell variantini ishlating:
+**curl (Linux/macOS yoki Git Bash).** Windows PowerShell'da `curl` boshqa buyruq, u yerda
+`curl.exe` yozing yoki yuqoridagi PowerShell variantini ishlating. Quyidagi bash varianti
+Windows'da Git Bash orqali sinalgan (11-bo'limga qarang). Skript `$SECRET` o'zgaruvchisini
+kutadi: bu terminal yaratilganda olingan `secret` (uni skript ichiga yozmang, muhit
+o'zgaruvchisi sifatida bering). Sinash uchun `E001` xodimi va `T-100` terminali oldingi
+qadamlardagidek yaratilgan bo'lishi kerak.
 
 ```bash
 BODY='{"events":[{"event_id":"11111111-1111-4111-8111-111111111111","employee_no":"E001","occurred_at":"2026-12-04T09:00:00+05:00"}]}'
@@ -211,6 +221,12 @@ curl -X POST http://127.0.0.1:8000/api/terminal/events \
   -H "X-Terminal-Serial: T-100" -H "X-Timestamp: $TS" -H "X-Signature: $SIG" \
   --data-binary "$BODY"
 ```
+
+Eslatmalar: `occurred_at` 30 kundan eski bo'lmasligi kerak (aks holda hodisa
+`occurred_at_too_old` bilan rad etiladi), shuning uchun sanani yaqin sanaga almashtiring.
+`event_id` qotirilgan: bir terminal bilan qayta yuborsangiz natija `duplicate` bo'ladi,
+yangi hodisa uchun yangi UUID yozing. Javob 202 va `batch_id`; natijani yuqoridagi
+"Natijani olish" bo'limi bilan oling.
 
 **Hisobotlar** (admin tokeni bilan, bugungi sana va oy):
 
@@ -475,6 +491,13 @@ qotiriladi. Parallel holatlar `TransactionTestCase` + `threading.Barrier` bilan 
 **Avtomatik testlar bilan tekshirilgan:** qoidalar, imzo, davomat mantig'i, bekor qilish,
 Admin API, JWT ruxsatlari, asinxron oqim (eager rejim va `fakeredis`).
 
+**Toza clone tekshiruvi (2026-12-07):** loyiha alohida papkaga clone qilindi (commit
+`d747cea`), alohida venv'da `pip install -r requirements.txt` xatosiz o'tdi va
+`python manage.py test` 103 ta testni o'tkazdi (OK). Cheklovlar: venv oldindan o'rnatilgan
+edi (paketlar "already satisfied"), shuning uchun bu bo'sh venv'da noldan o'rnatish isboti
+emas; `.env` eski papkadan nusxalandi, README'dagi `Copy-Item .env.example .env` qadami
+sinalmagan.
+
 **OpenAPI sxema:** `python manage.py spectacular` 0 ta xato bilan yasaladi, Swagger UI
 brauzerda ochilgan (`/api/docs`).
 
@@ -498,13 +521,26 @@ xodim va kirish huquqi yaratish, imzo bilan hodisa yuborish (202, `queued`), nat
 (`done`, `saved`, `allowed`), kunlik va oylik hisobot (xodim `inside`, `is_late: true`).
 Sinov paytida server `http://127.0.0.1:8000` da ishlagan.
 
+**3-bo'limdagi bash `curl` varianti Windows'da Git Bash orqali sinalgan** (2026-12-07,
+`C:\Program Files\Git\bin\bash.exe`, `openssl` va `curl` Git Bash bilan keladi): skript
+README'dagi matn bilan bir xil, faqat sinov nusxasida javob oxirida HTTP kodini
+ko'rsatish uchun `-w` qo'shilgan; `SECRET` muhit o'zgaruvchisi orqali berilgan. Natija:
+HTTP 202, `{"batch_id": "...", "status": "queued"}`. Keyin paket PowerShell imzo
+buyrug'i (UTC vaqt bilan) orqali olindi: `done`, `saved`, `allowed`. Shu sinov paytida
+`Get-Date -UFormat %s` bilan olingan vaqt 401 bergani va 18000 soniyalik siljish sababi
+ekani ham ko'rildi (3-bo'limdagi ogohlantirish).
+
 **Tekshirilmagan:**
 
 - **Docker:** image build, konteynerlar va healthcheck ishga tushirilmagan (2-bo'limga qarang).
-- **3-bo'limdagi `curl` varianti** yozilgan, lekin ishga tushirilmagan. PowerShell buyruqlari
-  esa bitta mashinada sinalgan, alohida toza clone'da emas. Hisobot uchun `Get-Date` dan sana
-  olish qatorlari ham aynan shu ko'rinishda ishga tushirilmagan (sinovda sana qo'lda yozilgan).
-- **`http://localhost:8000` manzili** alohida sinalmagan, sinov `127.0.0.1` bilan o'tgan.
+- **PowerShell buyruqlari** bitta mashinada sinalgan, alohida toza clone'da emas. Hisobot
+  uchun `Get-Date` dan sana olish qatorlari ham aynan shu ko'rinishda ishga tushirilmagan
+  (sinovda sana qo'lda yozilgan). Bash `curl` varianti Linux va macOS'da sinalmagan
+  (faqat Windows'da Git Bash orqali).
+- **`localhost` manzili:** `http://localhost:8000/` ga `curl.exe` bilan GET so'rov yuborilgan
+  (server 404 bilan javob bergan, `/` da 404 normal). Brauzerda, POST bilan va
+  `localhost/api/docs` manzilida alohida sinalmagan, qolgan sinovlar `127.0.0.1` bilan o'tgan.
+- **Bo'sh venv'da noldan o'rnatish** va `.env.example` dan `.env` yaratish qadami.
 - **Redis persistence:** Redis qayta ishga tushsa, navbatdagi vazifalar yo'qolishi mumkin.
 - **Osilib qolgan `queued` paketlar:** Redis navbatdagi vazifani yo'qotsa, paket bazada
   `queued` holatida qoladi. Uni qayta navbatga yuboruvchi jarayon yo'q. Terminal natijani
